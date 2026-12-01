@@ -220,3 +220,59 @@ alguien que pregunte "¿y por qué así?".
 5. Retomar los puntos 2, 3 y 4 pendientes de la Sesión 1: idempotencia del operador, ciclo de vida con `AUSENTE`, y transporte realtime.
 
 **Objetivo de fondo:** poder justificar cada decisión frente a alguien que pregunte "¿y por qué así?".
+
+---
+
+## Sesión 3 — 2026-12-01 — Tests del scheduler: nils, empate y assertion rota
+
+**Objetivo:** retomar el scheduler y fortalecer los tests: cubrir empate, casos `nil`, revisar bordes y dejar la suite confiable.
+
+---
+
+### 1. Conceptos que aprendí
+
+**Comparar por identidad vs. por campo.** El scheduler devuelve uno de los punteros recibidos (o `nil`). Comparar `got == caso.esperado` prueba la decisión real; comparar `got.Prioridad` es más débil porque dos pacientes distintos podrían compartir prioridad.
+
+**`nil` y formatting en Go.** `fmt.Errorf`/`fmt.Printf` con `%v` sobre un puntero `nil` imprimen `<nil>` y no paniquean. Lo que sí paniquea es desreferenciar: `got.Prioridad` cuando `got == nil`.
+
+**El mensaje de test debe reflejar lo comparado.** Si la condición compara identidad de punteros, el mensaje de error tiene que mostrar los valores comparados; si muestra solo `.Prioridad`, puede mentir en el debug.
+
+**Ramas inalcanzables / control flow.** Una escalera `if/else` mal armada puede atrapar casos correctos. Si `got == caso.esperado`, no hay mismatch; cualquier rama que reporte error en ese camino está mal.
+
+**Redundancia en tests.** Dos casos que ejercitan la misma rama (45 min exacto y 46 min, ambos `>= tiempoMaximo`) no agregan cobertura de camino; el borde real es el límite.
+
+---
+
+### 2. Decisiones tomadas y por qué
+
+| Decisión | Motivo |
+|---|---|
+| Comparar por identidad de puntero (`*Paciente`) | El scheduler devuelve el mismo objeto recibido o `nil`; es más robusto que comparar por `Prioridad`. |
+| Agregar caso de empate | La regla `puntajePrioritario >= puntajeGeneral` define negocio: en empate gana prioritario. |
+| Agregar 3 casos `nil` | Contrato de borde: colas vacías no deben romper ni devolver paciente inventado. |
+| Eliminar caso "exceso" redundante | Misma rama que límite `>= 45m`; no aportaba camino nuevo. |
+
+---
+
+### 3. Errores que cometí y qué los causaba
+
+1. **Assertion reestructurada con escalera `if/else` rota.** Los casos que deberían pasar (`got == caso.esperado`, incluido ambos `nil`) caen al `else` final y fallan. Causa: el flujo no tiene un camino de éxito explícito; cualquier "no match" de los guards termina reportando error.
+2. **Riesgo de nil dereference en mensajes.** En versiones intermedias se imprimía `got.Prioridad`/`caso.esperado.Prioridad` sin garantizar que el puntero no fuera `nil`.
+3. **`Add(10)` sin unidad.** `time.Duration` está en nanosegundos; `10` eran 10ns, no 10 minutos. Se corrigió a `10 * time.Minute`.
+
+---
+
+### 4. Estado real del código al cierre
+
+- `funcion.go`: sin cambios funcionales relevantes en esta sesión; scheduler puro con hard cap 45m, aging diferencial y empate a prioritario.
+- `funcion_test.go`: tiene 7 casos table-driven (empate, corto, largo, límite, general-nil, prioritario-nil, ambos-nil), pero **la assertion está rota y hoy fallan todos los tests**.
+
+---
+
+### 5. Primer pendiente para la próxima sesión (PRIORIDAD 1)
+
+1. **Arreglar la assertion de `funcion_test.go`** para que sea nil-safe y simple: comparar identidad (`got != caso.esperado`) y, si falla, reportar `caso.esperado` y `got` con `%v` (en Go `%v` imprime `<nil>` sin panicar). Verificar con `go test -v ./...`.
+2. Agregar caso justo **debajo de 45 min** (ej. 44m) donde el hard cap no aplica y decide el puntaje.
+3. Corregir typo `priotarioLimite`.
+
+**Objetivo de fondo:** que los tests protejan el contrato del scheduler y fallen solo cuando la regla de negocio realmente se rompe.
