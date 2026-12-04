@@ -276,3 +276,76 @@ alguien que pregunte "¿y por qué así?".
 3. Corregir typo `priotarioLimite`.
 
 **Objetivo de fondo:** que los tests protejan el contrato del scheduler y fallen solo cuando la regla de negocio realmente se rompe.
+
+---
+
+## Sesión 4 — 2026-12-04 — Tests que sirven: falsabilidad y mutation testing
+
+**Objetivo:** arreglar la assertion rota, agregar el caso faltante debajo del cap y dejar la suite confiable.
+
+---
+
+### 1. Conceptos que aprendí
+
+**Éxito es silencio.** En un test se reporta solo el fallo: `if <algo está mal> { t.Errorf(...) }` y nada más. Una escalera `if / else if / else` donde *todos* los caminos reportan error no tiene camino feliz, así que falla incluso cuando el código está bien.
+
+**Comparar por identidad vs. por campo.** `got != caso.esperado` (punteros) cubre los tres casos raros sin `if` extra: `nil != nil` es `false` (pasa), `nil != ptr` es `true` (falla), `ptr != nil` es `true` (falla). Comparar `got.Prioridad` es más débil y encima desreferencia.
+
+**Desreferenciar un nil es SIGSEGV, no un fallo de test.** `got.Prioridad` es azúcar de `(*got).Prioridad`: si `got == nil`, el runtime intenta leer la dirección `0x0` y mata el proceso. Un panic no es un `FAIL`: **muere el binario entero** y se pierden los resultados posteriores. `t.Errorf` marca ese test y sigue.
+
+**`%v` sobre punteros es nil-safe.** Imprime `<nil>` sin desreferenciar, y `&{...}` cuando hay valor.
+
+**Bug latente en el código de diagnóstico.** El `t.Errorf` solo corre cuando el test falla; si el mensaje desreferencia, el panic aparece justo el día que lo necesitás. El código de test no está exento de las reglas del lenguaje.
+
+**Mutation testing: se muta el acusado, no el oráculo.** El test es la especificación; romperlo a él (cambiar `esperado`) no prueba nada. Se cambia la **implementación** para verificar que el test la detecta. Un mutation test no demuestra que el código esté bien: demuestra la **sensibilidad** del test.
+
+**Falsabilidad: la diferencia entre "pasa" y "sirve".** "Pasa" es un estado; "sirve" es una propiedad: existe al menos un cambio incorrecto del código que lo pone rojo. Un test que no puede fallar es un test inexistente disfrazado de verde.
+
+**Particiones de equivalencia y valores borde dan candidatos, no garantías.** (45 min, 68 min) está en la zona de borde del cap y aun así era ciego, porque el cap y el puntaje daban el mismo ganador. El criterio final sigue siendo: ¿existe una implementación plausible y equivocada que cambie el resultado?
+
+**El cap solo es observable cuando contradice al puntaje.** Con `puntajeGeneral = waitG * 2` y `puntajePrioritario = waitP + 20`, el cap cambia el resultado solo si `waitP + 20 >= 2 * waitG` y `waitG >= 45`. En `waitG = 45` eso exige `waitP >= 70`. Si `waitP` estuviera topado en 45, el `if` del cap sería código muerto.
+
+**La regla de negocio es asimétrica.** Los 45 min son una garantía para el paciente **general** (enunciado, §3), no un tope para el prioritario. Un prioritario con 68 min de espera es un estado alcanzable en un laboratorio saturado, y además es el único tipo de estado que permite verificar el cap.
+
+---
+
+### 2. Decisiones tomadas y por qué
+
+| Decisión | Motivo |
+|---|---|
+| Assertion de una sola condición: `if got != caso.esperado` con `%v` | Cubre los tres casos de nil sin ramas extra, es nil-safe y compara la decisión real. |
+| Caso límite parametrizado como 45 min / **70 min** | Con 68 el puntaje también elegía general (`88 < 90`): el caso pasaba aun sin cap. Con 70 hay empate `90 vs 90` y el cap es lo único que decide. |
+| Nuevo caso 44 min / 68 min → prioritario | Verifica que el cap no se adelante. Es un test de puntaje, no del cap. |
+| Eliminar el `{}` vacío de la tabla | Generaba un subtest sin nombre y pasaba trivialmente. |
+| Renombrar `priotarioLimite` → `prioritarioLimite` | Typo pendiente de la sesión 3. |
+
+**Verificación realizada:** borrar el `if` del cap pone rojo **exactamente un** caso (el de 45/70). Restaurado el cap, verde total: `go test -v -count=1 ./...`.
+
+---
+
+### 3. Errores que cometí y qué los causaba
+
+1. **Escalera `if/else` con `else` final de error.** Ningún caso exitoso: el camino feliz caía al `else` y reportaba "dos nil".
+2. **Message con `caso.esperado.Prioridad` en un caso nil.** No explotaba porque el test pasaba y el `t.Errorf` nunca corría. Bug latente.
+3. **Volver a comparar por campo (`got.Prioridad != esperado.Prioridad`)** después de haber decidido identidad en la sesión 3.
+4. **Mutar el oráculo** (`esperado: &Paciente{}`) en lugar de la implementación. Sirvió para validar el mensaje, no para probar sensibilidad.
+5. **Usar 68 min en el caso de 45.** `88 < 90`: el caso seguía ciego y la corrida lo demostró. El valor correcto era 70. (Número mal calculado por el mentor también: dividió por 2 el lado del prioritario, que no tiene factor.)
+6. **Confundir el alcance de la regla de los 45 min**: es una garantía para el general, no un tope para el prioritario. Si fuera un tope, el cap sería inobservable.
+
+---
+
+### 4. Estado real del código al cierre
+
+- `funcion.go`: sin cambios; cap duro de 45 min, aging `2x` para el general, bonus de 20 min para el prioritario, empate a prioritario. Suite verde.
+- `funcion_test.go`: 8 casos table-driven (empate, corto, largo, límite 45/70, espera larga 44/68, general nil, prioritario nil, ambos nil), assertion de una línea nil-safe, **verificada por mutación**.
+
+---
+
+### 5. Próxima sesión (PRIORIDAD 1)
+
+1. **Cerrar el diseño por capas** (pendiente original de la sesión 1): dónde vive la política de scheduling en el dominio y cómo se testea sin DB ni HTTP.
+2. **Idempotencia de las acciones del operador** (doble clic / respuesta perdida).
+3. **Máquina de estados del ticket**: `AUSENTE`, reactivación dentro de 10 min, cierre de jornada.
+4. **Transporte realtime** para el TV y estrategia de reconexión.
+
+**Para practicar:** antes de escribir cada caso, preguntarse *"¿qué bug concreto detecta este caso?"*. Si no hay respuesta, el caso es decorativo. Y correr la mutación al menos una vez por rama nueva.

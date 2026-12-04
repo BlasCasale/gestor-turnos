@@ -19,7 +19,10 @@ func TestScheduler(t *testing.T) {
 	prioritarioLargo := &Paciente{EsperandoDesde: fechaFija.Add(-2 * time.Minute), Prioridad: "P"}
 
 	generalLimite := &Paciente{EsperandoDesde: fechaFija.Add(-45 * time.Minute), Prioridad: "G"}
-	priotarioLimite := &Paciente{EsperandoDesde: fechaFija.Add(-5 * time.Minute), Prioridad: "P"}
+	prioritarioLimite := &Paciente{EsperandoDesde: fechaFija.Add(-70 * time.Minute), Prioridad: "P"}
+
+	general44min := &Paciente{EsperandoDesde: fechaFija.Add(-44 * time.Minute), Prioridad: "G"}
+	prioritario68Min := &Paciente{EsperandoDesde: fechaFija.Add(-68 * time.Minute), Prioridad: "P"}
 
 	casos := []struct {
 		nombreCaso  string
@@ -51,7 +54,7 @@ func TestScheduler(t *testing.T) {
 		{
 			nombreCaso:  "General gana en limite",
 			general:     generalLimite,
-			prioritario: priotarioLimite,
+			prioritario: prioritarioLimite,
 			ahora:       fechaFija,
 			esperado:    generalLimite,
 		},
@@ -70,6 +73,13 @@ func TestScheduler(t *testing.T) {
 			esperado:    prioritarioCorto,
 		},
 		{
+			nombreCaso:  "Retorna prioritario con espera larga",
+			general:     general44min,
+			prioritario: prioritario68Min,
+			ahora:       fechaFija,
+			esperado:    prioritario68Min,
+		},
+		{
 			nombreCaso:  "Retorna nil dado que ambos son nil",
 			general:     nil,
 			prioritario: nil,
@@ -81,14 +91,8 @@ func TestScheduler(t *testing.T) {
 	for _, caso := range casos {
 		t.Run(caso.nombreCaso, func(t *testing.T) {
 			got := scheduler(caso.general, caso.prioritario, caso.ahora)
-			if got != nil && caso.esperado != nil && got != caso.esperado {
-				t.Errorf("esperaba %v, recibi %v", caso.esperado.Prioridad, got.Prioridad)
-			} else if got == nil && caso.esperado != nil {
-				t.Errorf("se obtuvo un nil inesperado, se espera un paciente %s", caso.esperado.Prioridad)
-			} else if got != nil && caso.esperado == nil {
-				t.Errorf("se obtuvo un paciente inesperado %s, se espera nil", got.Prioridad)
-			} else {
-				t.Errorf("se recibieron dos nil de manera inesperada")
+			if got != caso.esperado {
+				t.Errorf("se obtuvo %v y se esperaba %v", got, caso.esperado)
 			}
 		})
 	}
